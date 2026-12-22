@@ -5,6 +5,10 @@
 //  If you think something is a BUG, do NOT silently fix it. Flag it.
 // ============================================================================
 
+import { EmailService, Printer } from "./ExternalServices";
+import { OrderExternalActions } from "./OrderExternalActions";
+import { OrderPricesCalculator } from "./OrderPricesCalculator";
+
 
 // long parameter list and obsession with primitive types made me make the fulladdress type, and the customertype enum
 // needing the parameters in customer made me use getcountry
@@ -21,7 +25,7 @@
 //     giftWrap: boolean,
 // }
 
-type Item = {
+export type Item = {
   sku: string;
   name: string;
   price: number;
@@ -43,7 +47,7 @@ class FullAddress {
 }
 
 
-enum type {
+export enum type {
     regular=0,
     gold=1,
     platinum=2,
@@ -103,86 +107,27 @@ export function TaxPercentage(country:string):number{
         return 0; // ******************* i think there should be an error here or a percentage but in original code it doesnt exist
 }
 
+
+
+
+
 export class OrderProcessor {
   public log: string[] = [];
-  
-  private getOriginalTotal(items: Item[]) : number {
-    return items.reduce((sum, item) => sum + item.price, 0);
-  }
+  public orderpricescalculator:OrderPricesCalculator;
+  public orderexternalactions:OrderExternalActions;
 
-
-  //I avoided using the switch case here so i wouldnt need to calculate is 5years of service when its not needed 
-  private getMembershipDiscountPercentage(customer: Customer,total:number) : number {
-      if (customer.type==type.employee)
-        return 0.3;
-    
-    if (customer.type==type.gold)
-        return customer.isEligibleForMoreDiscount()? 0.07:0.05;
-    if (customer.type==type.platinum)
-        return customer.isEligibleForMoreDiscount()? 0.12:0.1;
-    if (total>500)
-        return 0.02;
-    return 0;
-  }
-  private getCouponDiscountValue(customer:Customer,couponCode:string,total:number)
+  public constructor(_orderpricescalculator:OrderPricesCalculator,_orderexternalactions:OrderExternalActions)
   {
-    if(couponCode == "WELCOME10" && customer.orders.length == 0)
-        return 0.1 * total;
-    if (couponCode == "BLACKFRIDAY" && new Date().getMonth() == 10)
-        return 50;
-    this.log.push("Invalid coupon " + couponCode);
-        return 0;
+    this.orderpricescalculator=_orderpricescalculator;
+    this.orderexternalactions=_orderexternalactions;
+
   }
 
-  private getTotalShippingPrice(customer:Customer,total:number,items:Item[],express: boolean)
-  {
-    if(total > 1000 && customer.type != type.regular)
-    {
-        return 0;
-    }
-    const initialshippingprice= this.getShippingPrice(customer,express);
-    let weight = this.CalculateWeight(items);
-
-    if(weight<10)
-        return initialshippingprice
-
-    return initialshippingprice + (weight-10)*5;
-  }
+// same here we assumed the data will be passed to the caller of order external actions because i cant inject it right now but we will have the data injected initially
+// or thats what is assumed
+// we can make a logger too
 
 
-  private getShippingPrice(customer:Customer,express: boolean):number{
-        let country= customer.getcountry();
-        if(country=="EG")
-        {
-            let shipping = express ? 80 : 40;
-
-            let city= customer.getcity();
-
-            if(city=="Cairo" || city=="Giza")
-                return shipping-10;
-
-            return shipping;
-        }
-        if(country == "SA" || country == "AE")
-            return express ? 250:150;
-
-        return express ? 400:300;
-       
-  }
-
-  private CalculateWeight(items:Item[])
-  {
-     let weight = 0;
-        for (const i of items) {
-          if (i.category == "electronics") weight += 2 * i.qty;
-          else if (i.category == "books") weight += 0.5 * i.qty;
-          else weight += 1 * i.qty;
-        }
-    return weight;    
-  }
-  
-
-  
   private HandleTest(customer:Customer,items:Item[],CalculatedTotal:number)
   {
     customer.orders.push({ items: items, total: CalculatedTotal, date: new Date() }); 
@@ -191,59 +136,25 @@ export class OrderProcessor {
 
           if (customer.type == type.employee) customer.points = 0; // employees don't earn points
 
-          this.sendEmail( //doesnt implement single responsibility we need to seperate mails 
-            customer.email,
-            "Order confirmed",
-            this.EmailBody(customer,CalculatedTotal)
-          );
+          this.orderexternalactions.sendEmail();
           this.log.push("Order processed for " + customer.email + " total=" + CalculatedTotal);
   }
-  
-    public sendEmail(to: string, subject: string, body: string): void {
-    console.log("EMAIL to=" + to + " subject=" + subject + " body=" + body);
-  }
 
-  private EmailBody(customer:Customer,CalculatedTotal:number)
-  {
-    return "Hi " + customer.name + ", your total is " + CalculatedTotal + " EGP. Shipping to " +
-              customer.address.getAddress()
-  }
 
 
   process(
+    //customer and items can be removed and used from order prices calculator
     customer: Customer | null,
-        items: Item[],
-    couponCode: string,
-    express: boolean,
-    giftWrap: boolean,
+    items: Item[],
+    // we REMOVED the previous stuff and used it in orderpricecalculator and used it with dependency injection assuming it will be passed
+    // upon creation because we dont ahve the caller, this approach was used in several spots before
     isTest: boolean
   ): number {
+
     if (customer != null) {
       if (items.length > 0) {
-        let originaltotal=this.getOriginalTotal(items);
 
-        // discount
-        let membershipdiscount=this.getMembershipDiscountPercentage(customer,originaltotal);
-       
-  
-        // coupon
-        let coupondiscountvalue=this.getCouponDiscountValue(customer,couponCode,originaltotal)
-
-
-        let totalafterdiscount = ((1-membershipdiscount)*originaltotal)- coupondiscountvalue
-        // shipping
-        let shippingPrice = this.getTotalShippingPrice(customer,totalafterdiscount,items,express);
-
-        if (giftWrap) {
-          totalafterdiscount = totalafterdiscount + 25;
-        }
-        let totalWITHSHIPPING = totalafterdiscount + shippingPrice;
-
-        // tax
-        let tax = TaxPercentage(customer.getcountry());
-        let totalaftertaxes = (1+tax) * totalWITHSHIPPING;
-
-        totalaftertaxes = Math.round(totalWITHSHIPPING * 100) / 100;
+        let totalaftertaxes = this.orderpricescalculator.CalculateTotal();
 
         if (!isTest) {
           this.HandleTest(customer,items,totalaftertaxes);
@@ -260,24 +171,16 @@ export class OrderProcessor {
     }
   }
 
-  printInvoice(customer: Customer, items: Item[], total: number): string {
-    let out = "INVOICE\n";
-    out += customer.name + "\n";
-    out += customer.address.getAddress();
-    out += "----------------\n";
-    let sub = 0;
-    for (const i of items) {
-      out += i.name + " x" + i.qty + " = " + i.price * i.qty + "\n";
-      sub = sub + i.price * i.qty;
-    }
-    out += "Subtotal: " + sub + "\n";
-    let tax = TaxPercentage(customer.address.country) * 100;
-    out += "VAT: " + tax + "%\n";
-    out += "TOTAL: " + total + " EGP\n";
-    return out;
-  }
-
-
-
-
 }
+
+
+
+
+
+
+
+
+
+
+
+

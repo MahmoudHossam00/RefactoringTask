@@ -30,8 +30,9 @@ export type Item = {
   name: string;
   price: number;
   qty: number;
-  category: string; // "electronics" | "books" | "other"
+  category: Category; // "electronics" | "books" | "other"
 };
+
 
 class FullAddress {
     constructor(
@@ -54,7 +55,11 @@ export enum type {
     employee=3
 }
 
-
+export enum Category {
+        electronics=0,
+        books=1,
+        other=2
+}
 
 
 export class Customer {

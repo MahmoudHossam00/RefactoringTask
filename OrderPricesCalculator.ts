@@ -1,4 +1,4 @@
-import { Customer,Item,type,TaxPercentage} from "./Task";
+import { Customer,Item,type,TaxPercentage, Category} from "./Task";
 
 
 export class OrderPricesCalculator
@@ -88,8 +88,8 @@ export class OrderPricesCalculator
   {
      let weight = 0;
         for (const i of this.items) {
-          if (i.category == "electronics") weight += 2 * i.qty;
-          else if (i.category == "books") weight += 0.5 * i.qty;
+          if (i.category == Category.electronics) weight += 2 * i.qty;
+          else if (i.category == Category.books) weight += 0.5 * i.qty;
           else weight += 1 * i.qty;
         }
     return weight;    
